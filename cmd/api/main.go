@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"expvar"
-	"fmt"
 	"log"
 	"log/slog"
 	"os"
@@ -81,9 +80,20 @@ func main() {
 
 	ctx := context.Background()
 
-	dsn := fmt.Sprintf("host=%s port=%d user=%s "+
-		"password=%s dbname=%s sslmode=disable",
-		postgresHost, postgresPort, postgresUser, postgresPassword, postgresDB)
+	sslMode, sslRootCert, err := sslFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal(err.Error())
+	}
+
+	dsn := postgresConfig{
+		Host:        postgresHost,
+		Port:        postgresPort,
+		User:        postgresUser,
+		Password:    postgresPassword,
+		DBName:      postgresDB,
+		SSLMode:     sslMode,
+		SSLRootCert: sslRootCert,
+	}.dsn()
 
 	db, err := openDB(ctx, dsn)
 	if err != nil {

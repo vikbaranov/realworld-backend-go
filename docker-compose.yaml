@@ -14,6 +14,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_PORT=${POSTGRES_PORT}
       - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-disable}
       - PORT=${PORT}
     depends_on:
       migrations:
@@ -28,6 +29,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_PORT=${POSTGRES_PORT}
       - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-disable}
     depends_on:
       postgres:
         condition: service_healthy
