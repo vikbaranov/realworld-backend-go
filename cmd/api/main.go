@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/joho/godotenv/autoload"
 	_ "github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/marcusmonteirodesouza/realworld-backend-go-jet-postgresql/internal/services"
 )
@@ -25,8 +26,10 @@ type application struct {
 	articlesService *services.ArticlesService
 	config          *config
 	db              *sql.DB
+	httpDuration    *prometheus.HistogramVec
 	logger          *slog.Logger
 	profilesService *services.ProfilesService
+	registry        *prometheus.Registry
 	usersService    *services.UsersService
 	wg              sync.WaitGroup
 }
@@ -136,6 +139,9 @@ func main() {
 		profilesService: &profilesService,
 		usersService:    &usersService,
 	}
+
+	app.registerMetrics(prometheus.NewRegistry())
+	app.registerProcessMetrics()
 
 	if err = app.serve(ctx); err != nil {
 		log.Fatal(err.Error())

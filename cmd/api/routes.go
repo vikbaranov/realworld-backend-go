@@ -15,20 +15,31 @@ func (app *application) routes() http.Handler {
 func (app *application) router() *httprouter.Router {
 	router := httprouter.New()
 
-	router.GET("/healthz", app.healthcheck)
+	if app.httpDuration != nil {
+		router.NotFound = app.instrumentHTTP(unmatchedRoute, http.NotFoundHandler())
+		router.MethodNotAllowed = app.instrumentHTTP(unmatchedRoute, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		}))
+	}
 
-	router.GET(apiPrefix+"/user", app.authenticate(app.getCurrentUser))
-	router.POST(apiPrefix+"/users", app.registerUser)
-	router.POST(apiPrefix+"/users/login", app.login)
-	router.PUT(apiPrefix+"/user", app.authenticate(app.updateUser))
+	if app.registry != nil {
+		router.Handler(http.MethodGet, "/metrics", app.metricsHandler())
+	}
 
-	router.GET(apiPrefix+"/profiles/:username", app.authenticateOptional(app.getProfile))
-	router.POST(apiPrefix+"/profiles/:username/follow", app.authenticate(app.followUser))
-	router.DELETE(apiPrefix+"/profiles/:username/follow", app.authenticate(app.unfollowUser))
+	app.handle(router, http.MethodGet, "/healthz", app.healthcheck)
 
-	router.GET(apiPrefix+"/articles", app.authenticateOptional(app.listArticles))
+	app.handle(router, http.MethodGet, apiPrefix+"/user", app.authenticate(app.getCurrentUser))
+	app.handle(router, http.MethodPost, apiPrefix+"/users", app.registerUser)
+	app.handle(router, http.MethodPost, apiPrefix+"/users/login", app.login)
+	app.handle(router, http.MethodPut, apiPrefix+"/user", app.authenticate(app.updateUser))
+
+	app.handle(router, http.MethodGet, apiPrefix+"/profiles/:username", app.authenticateOptional(app.getProfile))
+	app.handle(router, http.MethodPost, apiPrefix+"/profiles/:username/follow", app.authenticate(app.followUser))
+	app.handle(router, http.MethodDelete, apiPrefix+"/profiles/:username/follow", app.authenticate(app.unfollowUser))
+
+	app.handle(router, http.MethodGet, apiPrefix+"/articles", app.authenticateOptional(app.listArticles))
 	// See https://github.com/gin-gonic/gin/issues/1301
-	router.GET(apiPrefix+"/articles/:slug", func() httprouter.Handle {
+	app.handle(router, http.MethodGet, apiPrefix+"/articles/:slug", func() httprouter.Handle {
 		return func(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
 			slug := ps.ByName("slug")
 
@@ -39,16 +50,16 @@ func (app *application) router() *httprouter.Router {
 			}
 		}
 	}())
-	router.GET(apiPrefix+"/articles/:slug/comments", app.authenticateOptional(app.getCommentsFromArticle))
-	router.POST(apiPrefix+"/articles", app.authenticate(app.createArticle))
-	router.POST(apiPrefix+"/articles/:slug/comments", app.authenticate(app.addCommentToArticle))
-	router.POST(apiPrefix+"/articles/:slug/favorite", app.authenticate(app.favoriteArticle))
-	router.PUT(apiPrefix+"/articles/:slug", app.authenticate(app.updateArticle))
-	router.DELETE(apiPrefix+"/articles/:slug", app.authenticate(app.deleteArticle))
-	router.DELETE(apiPrefix+"/articles/:slug/favorite", app.authenticate(app.unfavoriteArticle))
-	router.DELETE(apiPrefix+"/articles/:slug/comments/:commentId", app.authenticate(app.deleteComment))
+	app.handle(router, http.MethodGet, apiPrefix+"/articles/:slug/comments", app.authenticateOptional(app.getCommentsFromArticle))
+	app.handle(router, http.MethodPost, apiPrefix+"/articles", app.authenticate(app.createArticle))
+	app.handle(router, http.MethodPost, apiPrefix+"/articles/:slug/comments", app.authenticate(app.addCommentToArticle))
+	app.handle(router, http.MethodPost, apiPrefix+"/articles/:slug/favorite", app.authenticate(app.favoriteArticle))
+	app.handle(router, http.MethodPut, apiPrefix+"/articles/:slug", app.authenticate(app.updateArticle))
+	app.handle(router, http.MethodDelete, apiPrefix+"/articles/:slug", app.authenticate(app.deleteArticle))
+	app.handle(router, http.MethodDelete, apiPrefix+"/articles/:slug/favorite", app.authenticate(app.unfavoriteArticle))
+	app.handle(router, http.MethodDelete, apiPrefix+"/articles/:slug/comments/:commentId", app.authenticate(app.deleteComment))
 
-	router.GET(apiPrefix+"/tags", app.getTags)
+	app.handle(router, http.MethodGet, apiPrefix+"/tags", app.getTags)
 
 	return router
 }
