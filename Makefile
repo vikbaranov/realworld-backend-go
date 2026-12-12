@@ -63,3 +63,18 @@ up/db:
 .PHONY: up/db/build
 up/db/build:
 	docker compose up migrations --build --exit-code-from migrations
+
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+## image: build the API and migrations images for linux/amd64
+.PHONY: image
+image:
+	docker build --platform linux/amd64 -f Dockerfile -t realworld-backend:local .
+	docker build --platform linux/amd64 -f Dockerfile.migrations -t realworld-migrations:local .
+
+## image/scan: scan the local images for CRITICAL vulnerabilities
+.PHONY: image/scan
+image/scan:
+	for img in realworld-backend:local realworld-migrations:local; do \
+		docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $(TRIVY_IMAGE) image --platform linux/amd64 --severity CRITICAL --exit-code 1 $$img || exit 1; \
+	done
