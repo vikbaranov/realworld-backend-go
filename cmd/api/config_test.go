@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func envMap(m map[string]string) func(string) string {
@@ -55,5 +56,34 @@ func TestPostgresDSN_RootCertOnlyWhenSet(t *testing.T) {
 	c.SSLRootCert = "/x.pem"
 	if !strings.Contains(c.dsn(), "sslrootcert='/x.pem'") {
 		t.Errorf("dsn = %s", c.dsn())
+	}
+}
+
+func TestPoolFromEnv_Defaults(t *testing.T) {
+	p, err := poolFromEnv(envMap(nil))
+	if err != nil || p.MaxOpenConns != 10 || p.MaxIdleConns != 5 || p.ConnMaxLifetime != 30*time.Minute {
+		t.Fatalf("got (%+v, %v)", p, err)
+	}
+}
+
+func TestPoolFromEnv_Custom(t *testing.T) {
+	p, err := poolFromEnv(envMap(map[string]string{
+		"DB_MAX_OPEN_CONNS": "20", "DB_MAX_IDLE_CONNS": "2", "DB_CONN_MAX_LIFETIME": "1h",
+	}))
+	if err != nil || p.MaxOpenConns != 20 || p.MaxIdleConns != 2 || p.ConnMaxLifetime != time.Hour {
+		t.Fatalf("got (%+v, %v)", p, err)
+	}
+}
+
+func TestPoolFromEnv_RejectsInvalid(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"open not a number":     {"DB_MAX_OPEN_CONNS": "abc"},
+		"idle not a number":     {"DB_MAX_IDLE_CONNS": "abc"},
+		"lifetime not duration": {"DB_CONN_MAX_LIFETIME": "abc"},
+		"idle above open":       {"DB_MAX_OPEN_CONNS": "10", "DB_MAX_IDLE_CONNS": "20"},
+	} {
+		if _, err := poolFromEnv(envMap(env)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
 	}
 }

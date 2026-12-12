@@ -19,3 +19,10 @@ func (app *application) healthcheck(w http.ResponseWriter, r *http.Request, _ ht
 		app.writeErrorResponse(ctx, w, err)
 	}
 }
+
+// livez reports process liveness only; it never touches the database.
+func (app *application) livez(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
+	if err := writeJSON(w, http.StatusOK, envelope{}); err != nil {
+		app.writeErrorResponse(r.Context(), w, err)
+	}
+}
