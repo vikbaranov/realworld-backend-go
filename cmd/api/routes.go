@@ -26,6 +26,7 @@ func (app *application) router() *httprouter.Router {
 		router.Handler(http.MethodGet, "/metrics", app.metricsHandler())
 	}
 
+	app.handle(router, http.MethodGet, "/livez", app.livez)
 	app.handle(router, http.MethodGet, "/healthz", app.healthcheck)
 
 	app.handle(router, http.MethodGet, apiPrefix+"/user", app.authenticate(app.getCurrentUser))

@@ -98,7 +98,12 @@ func main() {
 		SSLRootCert: sslRootCert,
 	}.dsn()
 
-	db, err := openDB(ctx, dsn)
+	pool, err := poolFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal(err.Error())
+	}
+
+	db, err := openDB(ctx, dsn, pool)
 	if err != nil {
 		log.Fatal(err.Error())
 	}
@@ -148,11 +153,15 @@ func main() {
 	}
 }
 
-func openDB(ctx context.Context, dsn string) (*sql.DB, error) {
+func openDB(ctx context.Context, dsn string, pool poolConfig) (*sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
 	}
+
+	db.SetMaxOpenConns(pool.MaxOpenConns)
+	db.SetMaxIdleConns(pool.MaxIdleConns)
+	db.SetConnMaxLifetime(pool.ConnMaxLifetime)
 
 	if err = db.PingContext(ctx); err != nil {
 		return nil, err
