@@ -1,2 +1,6 @@
-.env*
+.git
 bin
+postgres-data
+.env*
+.vscode
+.idea
