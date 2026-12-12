@@ -1,6 +1,6 @@
 module github.com/marcusmonteirodesouza/realworld-backend-go-jet-postgresql
 
-go 1.22.4
+go 1.27.5
 
 require (
 	github.com/go-jet/jet/v2 v2.11.1

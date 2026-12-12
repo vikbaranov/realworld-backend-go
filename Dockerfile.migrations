@@ -1,24 +1,18 @@
-# syntax=docker/dockerfile:1.27.1
-FROM ubuntu:22.04
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+FROM migrate/migrate:v4.20.1@sha256:76cc2074cb6642631f34a898ced71e6aeaa6b1a4d78c4daa743275a22e0c5be7
 
-ARG DEBIAN_FRONTEND=noninteractive
-ARG MIGRATE_VERSION=4.17.1
+ENV POSTGRES_DB=POSTGRES_DB \
+    POSTGRES_HOST=POSTGRES_HOST \
+    POSTGRES_PASSWORD=POSTGRES_PASSWORD \
+    POSTGRES_PORT=POSTGRES_PORT \
+    POSTGRES_USER=POSTGRES_USER \
+    POSTGRES_SSLMODE=verify-full \
+    POSTGRES_SSLROOTCERT=/migrations/rds-global-bundle.pem
 
-ENV POSTGRES_DB POSTGRES_DB
-ENV POSTGRES_HOST POSTGRES_HOST
-ENV POSTGRES_PASSWORD POSTGRES_PASSWORD
-ENV POSTGRES_PORT POSTGRES_PORT
-ENV POSTGRES_USER POSTGRES_USER
-ENV POSTGRES_SSLMODE=verify-full POSTGRES_SSLROOTCERT=/app/rds-global-bundle.pem
+COPY migrations /migrations
 
-WORKDIR /app
-COPY . .
+ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b --chmod=0444 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /migrations/rds-global-bundle.pem
 
-ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b --chmod=0444 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/rds-global-bundle.pem
+USER 65532
 
-RUN apt-get update && \
-  apt-get upgrade -y && \
-  apt-get install -y curl && \
-  curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VERSION}/migrate.linux-386.tar.gz" | tar xvz
-
-ENTRYPOINT PGPASSWORD="$POSTGRES_PASSWORD" ./migrate -path=./migrations -database "postgres://${POSTGRES_USER}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=${POSTGRES_SSLMODE}&sslrootcert=${POSTGRES_SSLROOTCERT}" up
+ENTRYPOINT ["sh", "-c", "PGPASSWORD=\"$POSTGRES_PASSWORD\" exec migrate -path=/migrations -database \"postgres://${POSTGRES_USER}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=${POSTGRES_SSLMODE}&sslrootcert=${POSTGRES_SSLROOTCERT}\" up"]
