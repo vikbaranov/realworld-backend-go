@@ -69,15 +69,27 @@ type ListUsers struct {
 }
 
 type UpdateUser struct {
-	Email    *string
-	Username *string
-	Password *string
-	Bio      *string
-	Image    *string
+	Email    Optional[string]
+	Username Optional[string]
+	Password Optional[string]
+	Bio      Optional[string]
+	Image    Optional[string]
 }
 
 func (usersService *UsersService) RegisterUser(ctx context.Context, registerUser RegisterUser) (*model.Users, error) {
 	usersService.logger.InfoContext(ctx, "Registering user", "email", registerUser.Email, "username", registerUser.Username)
+
+	if registerUser.Username == "" {
+		return nil, blank("username")
+	}
+
+	if err := ValidateEmailFormat(registerUser.Email); err != nil {
+		return nil, err
+	}
+
+	if registerUser.Password == "" {
+		return nil, blank("password")
+	}
 
 	err := usersService.validateEmail(ctx, registerUser.Email)
 	if err != nil {
@@ -118,7 +130,7 @@ func (usersService *UsersService) GetUserById(ctx context.Context, userId uuid.U
 	err := selectStmt.QueryContext(ctx, usersService.db, &user)
 	if err != nil {
 		if errors.Is(err, qrm.ErrNoRows) {
-			return nil, &NotFoundError{msg: fmt.Sprintf("User %s not found", userId)}
+			return nil, &NotFoundError{Resource: "user"}
 		}
 		return nil, err
 	}
@@ -134,7 +146,7 @@ func (usersService *UsersService) GetUserByEmail(ctx context.Context, email stri
 	err := selectStmt.QueryContext(ctx, usersService.db, &user)
 	if err != nil {
 		if errors.Is(err, qrm.ErrNoRows) {
-			return nil, &NotFoundError{msg: fmt.Sprintf("Email %s not found", email)}
+			return nil, &NotFoundError{Resource: "user"}
 		}
 		return nil, err
 	}
@@ -150,7 +162,7 @@ func (usersService *UsersService) GetUserByUsername(ctx context.Context, usernam
 	err := selectStmt.QueryContext(ctx, usersService.db, &user)
 	if err != nil {
 		if errors.Is(err, qrm.ErrNoRows) {
-			return nil, &NotFoundError{msg: fmt.Sprintf("Username %s not found", username)}
+			return nil, &NotFoundError{Resource: "profile"}
 		}
 		return nil, err
 	}
@@ -212,48 +224,62 @@ func (usersService *UsersService) ListUsers(ctx context.Context, listUsers ListU
 }
 
 func (usersService *UsersService) UpdateUser(ctx context.Context, userId uuid.UUID, updateUser UpdateUser) (*model.Users, error) {
-	usersService.logger.InfoContext(ctx, "Updating user", "userId", userId, "email", updateUser.Email, "username", updateUser.Username, "bio", updateUser.Bio, "image", updateUser.Image, "isUpdatingPassword", updateUser.Password != nil)
+	usersService.logger.InfoContext(ctx, "Updating user", "userId", userId, "email", updateUser.Email.Value, "username", updateUser.Username.Value, "isUpdatingPassword", updateUser.Password.Set)
 
 	user, err := usersService.GetUserById(ctx, userId)
 	if err != nil {
 		return nil, err
 	}
 
-	if updateUser.Email != nil && *updateUser.Email != user.Email {
-		if err = usersService.validateEmail(ctx, *updateUser.Email); err != nil {
+	if updateUser.Email.Set {
+		if updateUser.Email.Null {
+			return nil, blank("email")
+		}
+		if err = ValidateEmailFormat(updateUser.Email.Value); err != nil {
 			return nil, err
 		}
-
-		user.Email = *updateUser.Email
-	}
-
-	if updateUser.Username != nil && *updateUser.Username != user.Username {
-		if err = usersService.validateUsername(ctx, *updateUser.Username); err != nil {
-			return nil, err
+		if updateUser.Email.Value != user.Email {
+			if err = usersService.validateEmail(ctx, updateUser.Email.Value); err != nil {
+				return nil, err
+			}
+			user.Email = updateUser.Email.Value
 		}
-
-		user.Username = *updateUser.Username
 	}
 
-	if updateUser.Password != nil {
-		passwordHash, err := usersService.hashPassword(ctx, *updateUser.Password)
+	if updateUser.Username.Set {
+		if updateUser.Username.Null || updateUser.Username.Value == "" {
+			return nil, blank("username")
+		}
+		if updateUser.Username.Value != user.Username {
+			if err = usersService.validateUsername(ctx, updateUser.Username.Value); err != nil {
+				return nil, err
+			}
+			user.Username = updateUser.Username.Value
+		}
+	}
+
+	if updateUser.Password.Set {
+		if updateUser.Password.Null || updateUser.Password.Value == "" {
+			return nil, blank("password")
+		}
+		passwordHash, err := usersService.hashPassword(ctx, updateUser.Password.Value)
 		if err != nil {
 			return nil, err
 		}
-
 		user.PasswordHash = *passwordHash
 	}
 
-	if updateUser.Bio != user.Bio {
-		user.Bio = updateUser.Bio
+	if updateUser.Bio.Set {
+		user.Bio = nullIfEmpty(updateUser.Bio)
 	}
 
-	if updateUser.Image != user.Image {
-		if err = usersService.validateImage(*updateUser.Image); err != nil {
-			return nil, err
+	if updateUser.Image.Set {
+		user.Image = nullIfEmpty(updateUser.Image)
+		if user.Image != nil {
+			if err = usersService.validateImage(*user.Image); err != nil {
+				return nil, err
+			}
 		}
-
-		user.Image = updateUser.Image
 	}
 
 	now := time.Now().UTC()
@@ -279,7 +305,7 @@ func (usersService *UsersService) CheckPassword(ctx context.Context, userId uuid
 	err := checkPasswordStmt.QueryContext(ctx, usersService.db, &dest)
 	if err != nil {
 		if errors.Is(err, qrm.ErrNoRows) {
-			return nil, &NotFoundError{msg: fmt.Sprintf("User %s not found", userId)}
+			return nil, &NotFoundError{Resource: "user"}
 		}
 		return nil, err
 	}
@@ -309,10 +335,14 @@ func (usersService *UsersService) GetToken(ctx context.Context, user *model.User
 }
 
 func (usersService *UsersService) hashPassword(ctx context.Context, password string) (*string, error) {
-	maxPasswordLength := 72
+	const minPasswordLength, maxPasswordLength = 8, 72
+
+	if len(password) < minPasswordLength {
+		return nil, &InvalidArgumentError{Field: "password", Reason: fmt.Sprintf("is too short (minimum is %d characters)", minPasswordLength)}
+	}
 
 	if len(password) > maxPasswordLength {
-		return nil, &InvalidArgumentError{msg: fmt.Sprintf("Password length must be less than or equal to %d", maxPasswordLength)}
+		return nil, &InvalidArgumentError{Field: "password", Reason: fmt.Sprintf("is too long (maximum is %d characters)", maxPasswordLength)}
 	}
 
 	var dest struct {
@@ -329,24 +359,33 @@ func (usersService *UsersService) hashPassword(ctx context.Context, password str
 	return &dest.PasswordHash, nil
 }
 
-func (usersService *UsersService) validateEmail(ctx context.Context, email string) error {
-	_, err := mail.ParseAddress(email)
-	if err != nil {
-		return err
+// ValidateEmailFormat accepts a bare address only, not "Name <address>".
+func ValidateEmailFormat(email string) error {
+	if email == "" {
+		return blank("email")
 	}
 
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return &InvalidArgumentError{Field: "email", Reason: "is invalid"}
+	}
+
+	return nil
+}
+
+func (usersService *UsersService) validateEmail(ctx context.Context, email string) error {
 	var emailExistsDest struct {
 		EmailExists bool
 	}
 
 	emailExistsStmt := SELECT(EXISTS(Users.SELECT(Users.ID).WHERE(Users.Email.EQ(String(email)))).AS("email_exists"))
 
-	if err = emailExistsStmt.QueryContext(ctx, usersService.db, &emailExistsDest); err != nil {
+	if err := emailExistsStmt.QueryContext(ctx, usersService.db, &emailExistsDest); err != nil {
 		return err
 	}
 
 	if emailExistsDest.EmailExists {
-		return &AlreadyExistsError{msg: "Email is taken"}
+		return &AlreadyExistsError{Field: "email"}
 	}
 
 	return nil
@@ -365,7 +404,7 @@ func (usersService *UsersService) validateUsername(ctx context.Context, username
 	}
 
 	if usernameExistsDest.UsernameExists {
-		return &AlreadyExistsError{msg: "Username is taken"}
+		return &AlreadyExistsError{Field: "username"}
 	}
 
 	return nil
@@ -374,8 +413,15 @@ func (usersService *UsersService) validateUsername(ctx context.Context, username
 func (usersService *UsersService) validateImage(image string) error {
 	_, err := url.ParseRequestURI(image)
 	if err != nil {
-		return &InvalidArgumentError{msg: fmt.Sprintf("Invalid image URL %s", image)}
+		return &InvalidArgumentError{Field: "image", Reason: "is invalid"}
 	}
 
 	return nil
+}
+
+func nullIfEmpty(o Optional[string]) *string {
+	if o.Null || o.Value == "" {
+		return nil
+	}
+	return &o.Value
 }

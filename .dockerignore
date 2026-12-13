@@ -4,3 +4,4 @@ postgres-data
 .env*
 .vscode
 .idea
+realworld

@@ -29,9 +29,10 @@ type updateArticleRequest struct {
 }
 
 type updateArticleRequestArticle struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Body        *string `json:"body"`
+	Title       *string                     `json:"title"`
+	Description *string                     `json:"description"`
+	Body        *string                     `json:"body"`
+	TagList     services.Optional[[]string] `json:"tagList"`
 }
 
 type createCommentRequest struct {
@@ -59,9 +60,22 @@ type articleResponseArticle struct {
 	Author         profileResponseProfile `json:"author"`
 }
 
+// articleListItem omits the body, as article lists do in the RealWorld spec.
+type articleListItem struct {
+	Slug           string                 `json:"slug"`
+	Title          string                 `json:"title"`
+	Description    string                 `json:"description"`
+	TagList        []string               `json:"tagList"`
+	CreatedAt      time.Time              `json:"createdAt"`
+	UpdatedAt      time.Time              `json:"updatedAt"`
+	Favorited      bool                   `json:"favorited"`
+	FavoritesCount int                    `json:"favoritesCount"`
+	Author         profileResponseProfile `json:"author"`
+}
+
 type multipleArticlesResponse struct {
-	Articles      []articleResponseArticle `json:"articles"`
-	ArticlesCount int                      `json:"articlesCount"`
+	Articles      []articleListItem `json:"articles"`
+	ArticlesCount int               `json:"articlesCount"`
 }
 
 type ListOfTagsResponse struct {
@@ -73,7 +87,7 @@ type commentResponse struct {
 }
 
 type commentResponseComment struct {
-	ID        uuid.UUID              `json:"id"`
+	ID        int64                  `json:"id"`
 	CreatedAt time.Time              `json:"createdAt"`
 	UpdatedAt time.Time              `json:"updatedAt"`
 	Body      string                 `json:"body"`
@@ -103,13 +117,6 @@ func newArticleResponse(article model.Article, articleTags []model.ArticleTag, f
 			FavoritesCount: favoritesCount,
 			Author:         newProfileResponseProfile(authorProfile),
 		},
-	}
-}
-
-func newMultipleArticlesResponse(articleResponseArticles []articleResponseArticle) multipleArticlesResponse {
-	return multipleArticlesResponse{
-		Articles:      articleResponseArticles,
-		ArticlesCount: len(articleResponseArticles),
 	}
 }
 
@@ -200,19 +207,13 @@ func (app *application) listArticles(w http.ResponseWriter, r *http.Request, _ h
 		offset = offsetValue
 	}
 
-	articles, err := app.articlesService.ListArticles(ctx, services.ListArticles{
+	multipleArticleResponse, err := app.makeMultipleArticlesResponse(ctx, user, services.ListArticles{
 		AuthorIDs:         authorIds,
 		FavoritedByUserID: favoritedByUserId,
 		TagName:           tagName,
 		Limit:             &limit,
 		Offset:            &offset,
 	})
-	if err != nil {
-		app.writeErrorResponse(ctx, w, err)
-		return
-	}
-
-	multipleArticleResponse, err := app.makeMultipleArticlesResponse(ctx, user, *articles)
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return
@@ -268,17 +269,11 @@ func (app *application) feedArticles(w http.ResponseWriter, r *http.Request, _ h
 		authorIds = append(authorIds, followedProfile.UserID)
 	}
 
-	articles, err := app.articlesService.ListArticles(ctx, services.ListArticles{
+	multipleArticleResponse, err := app.makeMultipleArticlesResponse(ctx, user, services.ListArticles{
 		AuthorIDs: &authorIds,
 		Limit:     &limit,
 		Offset:    &offset,
 	})
-	if err != nil {
-		app.writeErrorResponse(ctx, w, err)
-		return
-	}
-
-	multipleArticleResponse, err := app.makeMultipleArticlesResponse(ctx, user, *articles)
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return
@@ -365,11 +360,11 @@ func (app *application) updateArticle(w http.ResponseWriter, r *http.Request, ps
 	}
 
 	if *article.AuthorID != user.ID {
-		app.writeErrorResponse(ctx, w, &forbiddenError{msg: fmt.Sprintf("User %s cannot update article with slug %s", user.Username, article.Slug)})
+		app.writeErrorResponse(ctx, w, &forbiddenError{resource: "article"})
 		return
 	}
 
-	article, err = app.articlesService.UpdateArticle(ctx, article.ID, services.UpdateArticle{Title: request.Article.Title, Description: request.Article.Description, Body: request.Article.Body})
+	article, err = app.articlesService.UpdateArticle(ctx, article.ID, services.UpdateArticle(request.Article))
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return
@@ -400,7 +395,7 @@ func (app *application) deleteArticle(w http.ResponseWriter, r *http.Request, ps
 	}
 
 	if *article.AuthorID != user.ID {
-		app.writeErrorResponse(ctx, w, &forbiddenError{msg: fmt.Sprintf("User %s cannot delete article with slug %s", user.Username, article.Slug)})
+		app.writeErrorResponse(ctx, w, &forbiddenError{resource: "article"})
 		return
 	}
 
@@ -408,6 +403,8 @@ func (app *application) deleteArticle(w http.ResponseWriter, r *http.Request, ps
 		app.writeErrorResponse(ctx, w, err)
 		return
 	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (app *application) addCommentToArticle(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
@@ -485,28 +482,29 @@ func (app *application) deleteComment(w http.ResponseWriter, r *http.Request, ps
 
 	slug := ps.ByName("slug")
 
-	_, err := app.articlesService.GetArticleBySlug(ctx, slug)
+	article, err := app.articlesService.GetArticleBySlug(ctx, slug)
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return
 	}
 
-	commentIdString := ps.ByName("commentId")
-
-	commentId, err := uuid.Parse(commentIdString)
+	commentId, err := strconv.ParseInt(ps.ByName("commentId"), 10, 64)
 	if err != nil {
-		app.writeErrorResponse(ctx, w, err)
+		app.writeErrorResponse(ctx, w, &services.NotFoundError{Resource: "comment"})
 		return
 	}
 
 	comment, err := app.articlesService.GetCommentById(ctx, commentId)
+	if err == nil && *comment.ArticleID != article.ID {
+		err = &services.NotFoundError{Resource: "comment"}
+	}
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return
 	}
 
 	if *comment.AuthorID != user.ID {
-		app.writeErrorResponse(ctx, w, &forbiddenError{msg: fmt.Sprintf("User %s cannot delete comment %s", user.ID, comment.AuthorID)})
+		app.writeErrorResponse(ctx, w, &forbiddenError{resource: "comment"})
 		return
 	}
 
@@ -514,6 +512,8 @@ func (app *application) deleteComment(w http.ResponseWriter, r *http.Request, ps
 		app.writeErrorResponse(ctx, w, err)
 		return
 	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (app *application) favoriteArticle(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
@@ -639,20 +639,39 @@ func (app *application) makeArticleResponse(ctx context.Context, user *model.Use
 	return &articleResponse, nil
 }
 
-func (app *application) makeMultipleArticlesResponse(ctx context.Context, user *model.Users, articles []model.Article) (*multipleArticlesResponse, error) {
-	articleResponseArticles := make([]articleResponseArticle, len(articles))
+func (app *application) makeMultipleArticlesResponse(ctx context.Context, user *model.Users, listArticles services.ListArticles) (*multipleArticlesResponse, error) {
+	articles, err := app.articlesService.ListArticles(ctx, listArticles)
+	if err != nil {
+		return nil, err
+	}
 
-	for i, article := range articles {
+	articlesCount, err := app.articlesService.CountArticles(ctx, listArticles)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]articleListItem, len(*articles))
+
+	for i, article := range *articles {
 		articleResponse, err := app.makeArticleResponse(ctx, user, article)
 		if err != nil {
 			return nil, err
 		}
-		articleResponseArticles[i] = articleResponse.Article
+		a := articleResponse.Article
+		items[i] = articleListItem{
+			Slug:           a.Slug,
+			Title:          a.Title,
+			Description:    a.Description,
+			TagList:        a.TagList,
+			CreatedAt:      a.CreatedAt,
+			UpdatedAt:      a.UpdatedAt,
+			Favorited:      a.Favorited,
+			FavoritesCount: a.FavoritesCount,
+			Author:         a.Author,
+		}
 	}
 
-	multipleArticleResponse := newMultipleArticlesResponse(articleResponseArticles)
-
-	return &multipleArticleResponse, nil
+	return &multipleArticlesResponse{Articles: items, ArticlesCount: articlesCount}, nil
 }
 
 func (app *application) makeCommentResponse(ctx context.Context, comment model.ArticleComment, user *model.Users) (*commentResponse, error) {

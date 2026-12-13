@@ -9,7 +9,7 @@ confirm:
 ## db/clear password=$1: clear and rebuild database and run Jet generator
 .PHONY: db/clear
 db/clear: confirm
-	make down && rm -rf postgres-data && rm -rf .gen && make up/db/build && make jet password=${password}
+	docker compose down -v && rm -rf .gen && make up/db/build && make jet password=${password}
 
 ## db/migrations/down password=$1: apply all down database migrations
 .PHONY: db/migrations/down
@@ -78,3 +78,15 @@ image/scan:
 	for img in realworld-backend:local realworld-migrations:local; do \
 		docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $(TRIVY_IMAGE) image --platform linux/amd64 --severity CRITICAL --exit-code 1 $$img || exit 1; \
 	done
+
+TEST_COMPOSE := docker compose -p realworld-api-tests --profile test
+TEST_ENV := PORT=18080 POSTGRES_PORT=15432
+
+## test-api: run the RealWorld Hurl API tests against a fresh docker compose stack
+.PHONY: test-api
+test-api:
+	@test -f realworld/specs/api/hurl/auth.hurl || git submodule update --init realworld
+	@$(TEST_ENV) $(TEST_COMPOSE) up -d --build --wait api || { $(TEST_COMPOSE) logs; $(TEST_COMPOSE) down -v; exit 1; }; \
+	$(TEST_ENV) HURL_UID=$$(date +%s) $(TEST_COMPOSE) run --rm api-tests; status=$$?; \
+	[ $$status -eq 0 ] || $(TEST_COMPOSE) logs api; \
+	$(TEST_COMPOSE) down -v --remove-orphans; exit $$status

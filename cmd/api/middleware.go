@@ -29,7 +29,7 @@ func (app *application) authenticate(h httprouter.Handle) httprouter.Handle {
 		token := getToken(r)
 
 		if token == "" {
-			app.writeErrorResponse(ctx, w, &unauthorizedError{msg: "Invalid or missing authentication token"})
+			app.writeErrorResponse(ctx, w, errTokenMissing)
 			return
 		}
 
@@ -55,7 +55,8 @@ func (app *application) serveHTTPAuthenticated(h httprouter.Handle, w http.Respo
 
 	user, err := app.usersService.GetUserByToken(ctx, token)
 	if err != nil {
-		app.writeErrorResponse(ctx, w, &unauthorizedError{msg: err.Error()})
+		app.logger.ErrorContext(ctx, err.Error())
+		app.writeErrorResponse(ctx, w, errTokenInvalid)
 		return
 	}
 

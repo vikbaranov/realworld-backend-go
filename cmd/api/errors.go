@@ -1,11 +1,11 @@
 package main
 
 type forbiddenError struct {
-	msg string
+	resource string
 }
 
 func (err *forbiddenError) Error() string {
-	return err.msg
+	return err.resource + " forbidden"
 }
 
 type malformedRequest struct {
@@ -17,9 +17,16 @@ func (err *malformedRequest) Error() string {
 }
 
 type unauthorizedError struct {
-	msg string
+	field  string
+	reason string
 }
 
 func (err *unauthorizedError) Error() string {
-	return err.msg
+	return err.field + " " + err.reason
 }
+
+var (
+	errTokenMissing       = &unauthorizedError{field: "token", reason: "is missing"}
+	errTokenInvalid       = &unauthorizedError{field: "token", reason: "is invalid"}
+	errInvalidCredentials = &unauthorizedError{field: "credentials", reason: "invalid"}
+)
