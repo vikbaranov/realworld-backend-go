@@ -1,0 +1,95 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  GITOPS_REPO: demo-gitops
+  RELEASE_FILE: envs/dev/apps/backend/release.yaml
+  YQ_IMAGE: mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and scan
+        run: make image image/scan
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Push
+        id: push
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          push() {
+            docker tag "$2" "$REGISTRY/$1:$GITHUB_SHA"
+            docker push --quiet "$REGISTRY/$1:$GITHUB_SHA"
+            echo "$1=$(docker buildx imagetools inspect "$REGISTRY/$1:$GITHUB_SHA" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+          }
+          push backend realworld-backend:local
+          push migrations realworld-migrations:local
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v2.6.6
+
+      # Classic .sig signatures without Rekor: Kyverno verifyImages reads this format.
+      - name: Sign
+        env:
+          KEY: awskms:///${{ vars.COSIGN_KMS_KEY_ARN }}
+          BACKEND: ${{ steps.ecr.outputs.registry }}/backend@${{ steps.push.outputs.backend }}
+          MIGRATIONS: ${{ steps.ecr.outputs.registry }}/migrations@${{ steps.push.outputs.migrations }}
+        run: cosign sign --yes --tlog-upload=false --key "$KEY" "$BACKEND" "$MIGRATIONS"
+
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GITOPS_WRITER_CLIENT_ID }}
+          private-key: ${{ secrets.GITOPS_WRITER_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.GITOPS_REPO }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ env.GITOPS_REPO }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: gitops
+
+      - name: Commit digests to GitOps
+        working-directory: gitops
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
+          IMAGE_DIGEST: ${{ steps.push.outputs.backend }}
+          MIGRATIONS_DIGEST: ${{ steps.push.outputs.migrations }}
+        run: |
+          docker run --rm --quiet -u "$(id -u)" -v "$PWD:/workdir" -e IMAGE_DIGEST -e MIGRATIONS_DIGEST "$YQ_IMAGE" -i \
+            '.image.digest = strenv(IMAGE_DIGEST) | .migrations.digest = strenv(MIGRATIONS_DIGEST)' "$RELEASE_FILE"
+          git config user.name "$BOT"
+          git config user.email "$(gh api "/users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          git commit -am "Release backend ${GITHUB_SHA::7}" -m "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+          git push

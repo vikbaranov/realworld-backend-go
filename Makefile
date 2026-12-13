@@ -64,6 +64,13 @@ up/db:
 up/db/build:
 	docker compose up migrations --build --exit-code-from migrations
 
+GOLANGCI_LINT_IMAGE := golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
+
+## lint: run golangci-lint
+.PHONY: lint
+lint:
+	docker run --rm -v "$(CURDIR):/app" -w /app $(GOLANGCI_LINT_IMAGE) golangci-lint run ./...
+
 TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 ## image: build the API and migrations images for linux/amd64
