@@ -1,53 +1,74 @@
+# Local development and API tests only: credentials and the JWT key below are not secrets.
+x-postgres-env: &postgres-env
+  POSTGRES_DB: ${POSTGRES_DB:-realworld}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  POSTGRES_SSLMODE: disable
+
 services:
-  app:
+  api:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${PORT}:${PORT}"
+      - "127.0.0.1:${PORT:-8080}:8080"
     environment:
-      - JWT_ISS=${JWT_ISS}
-      - JWT_KEY=${JWT_KEY}
-      - JWT_VALID_FOR_SECONDS=${JWT_VALID_FOR_SECONDS}
-      - POSTGRES_DB=${POSTGRES_DB}
-      - POSTGRES_HOST=postgres
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_PORT=${POSTGRES_PORT}
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-disable}
-      - DB_MAX_OPEN_CONNS=${DB_MAX_OPEN_CONNS:-10}
-      - DB_MAX_IDLE_CONNS=${DB_MAX_IDLE_CONNS:-5}
-      - DB_CONN_MAX_LIFETIME=${DB_CONN_MAX_LIFETIME:-30m}
-      - PORT=${PORT}
+      <<: *postgres-env
+      JWT_ISS: ${JWT_ISS:-http://localhost}
+      JWT_KEY: ${JWT_KEY:-local-dev-only-jwt-key}
+      JWT_VALID_FOR_SECONDS: ${JWT_VALID_FOR_SECONDS:-3600}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-10}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-5}
+      DB_CONN_MAX_LIFETIME: ${DB_CONN_MAX_LIFETIME:-30m}
+      PORT: "8080"
     depends_on:
       migrations:
         condition: service_completed_successfully
+
   migrations:
     build:
       context: .
       dockerfile: Dockerfile.migrations
     environment:
-      - POSTGRES_DB=${POSTGRES_DB}
-      - POSTGRES_HOST=postgres
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_PORT=${POSTGRES_PORT}
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-disable}
+      <<: *postgres-env
     depends_on:
       postgres:
         condition: service_healthy
+
   postgres:
-    image: "postgres:15"
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     ports:
-      - ${POSTGRES_PORT}:${POSTGRES_PORT}
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_DB=${POSTGRES_DB}
+      POSTGRES_DB: ${POSTGRES_DB:-realworld}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
-      - ./postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready"]
-      interval: 30s
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
       timeout: 3s
-      retries: 3
+      retries: 15
+
+  api-tests:
+    image: ghcr.io/orange-opensource/hurl:8.1.0@sha256:f8aed33658ba793ed53c5a5b2e57cadd9ec9322c8b56c550652c1f4cbaa241c5
+    profiles: [test]
+    working_dir: /hurl
+    volumes:
+      - ./realworld/specs/api/hurl:/hurl:ro
+    environment:
+      HURL_UID: ${HURL_UID:-0}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        printf 'GET http://api:8080/healthz\nHTTP 200\n' | hurl --retry 60 --retry-interval 1000 --output /dev/null &&
+        hurl --test --error-format long --jobs 1 --variable host=http://api:8080 --variable uid="$$HURL_UID" *.hurl
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  postgres-data:

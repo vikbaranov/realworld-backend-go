@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"net/http"
 
 	"github.com/julienschmidt/httprouter"
@@ -33,11 +33,11 @@ type updateUserRequest struct {
 }
 
 type updateUserRequestUser struct {
-	Email    *string `json:"email"`
-	Username *string `json:"username"`
-	Password *string `json:"password"`
-	Bio      *string `json:"bio"`
-	Image    *string `json:"image"`
+	Email    services.Optional[string] `json:"email"`
+	Username services.Optional[string] `json:"username"`
+	Password services.Optional[string] `json:"password"`
+	Bio      services.Optional[string] `json:"bio"`
+	Image    services.Optional[string] `json:"image"`
 }
 
 type userResponse struct {
@@ -75,13 +75,23 @@ func (app *application) login(w http.ResponseWriter, r *http.Request, _ httprout
 		return
 	}
 
+	if err = services.ValidateEmailFormat(request.User.Email); err != nil {
+		app.writeErrorResponse(ctx, w, err)
+		return
+	}
+
+	if request.User.Password == "" {
+		app.writeErrorResponse(ctx, w, &services.InvalidArgumentError{Field: "password", Reason: "can't be blank"})
+		return
+	}
+
 	user, err := app.usersService.GetUserByEmail(ctx, request.User.Email)
 	if err != nil {
-		if errNotFound, ok := err.(*services.NotFoundError); ok {
-			app.writeErrorResponse(ctx, w, &unauthorizedError{msg: errNotFound.Error()})
-		} else {
-			app.writeErrorResponse(ctx, w, err)
+		var notFound *services.NotFoundError
+		if errors.As(err, &notFound) {
+			err = errInvalidCredentials
 		}
+		app.writeErrorResponse(ctx, w, err)
 		return
 	}
 
@@ -92,7 +102,7 @@ func (app *application) login(w http.ResponseWriter, r *http.Request, _ httprout
 	}
 
 	if !(*isCorrectPassword) {
-		app.writeErrorResponse(ctx, w, &unauthorizedError{msg: fmt.Sprintf("Incorrect password for user %s", user.ID)})
+		app.writeErrorResponse(ctx, w, errInvalidCredentials)
 		return
 	}
 
@@ -168,7 +178,7 @@ func (app *application) updateUser(w http.ResponseWriter, r *http.Request, _ htt
 
 	token := app.contextGetToken(r)
 
-	user, err = app.usersService.UpdateUser(ctx, user.ID, services.UpdateUser{Email: request.User.Email, Username: request.User.Username, Password: request.User.Password, Bio: request.User.Bio, Image: request.User.Image})
+	user, err = app.usersService.UpdateUser(ctx, user.ID, services.UpdateUser(request.User))
 	if err != nil {
 		app.writeErrorResponse(ctx, w, err)
 		return

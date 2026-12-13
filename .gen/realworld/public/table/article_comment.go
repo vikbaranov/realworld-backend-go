@@ -17,7 +17,7 @@ type articleCommentTable struct {
 	postgres.Table
 
 	// Columns
-	ID        postgres.ColumnString
+	ID        postgres.ColumnInteger
 	AuthorID  postgres.ColumnString
 	ArticleID postgres.ColumnString
 	Body      postgres.ColumnString
@@ -63,7 +63,7 @@ func newArticleCommentTable(schemaName, tableName, alias string) *ArticleComment
 
 func newArticleCommentTableImpl(schemaName, tableName, alias string) articleCommentTable {
 	var (
-		IDColumn        = postgres.StringColumn("id")
+		IDColumn        = postgres.IntegerColumn("id")
 		AuthorIDColumn  = postgres.StringColumn("author_id")
 		ArticleIDColumn = postgres.StringColumn("article_id")
 		BodyColumn      = postgres.StringColumn("body")

@@ -13,7 +13,7 @@ import (
 )
 
 type ArticleComment struct {
-	ID        uuid.UUID `sql:"primary_key"`
+	ID        int64 `sql:"primary_key"`
 	AuthorID  *uuid.UUID
 	ArticleID *uuid.UUID
 	Body      string

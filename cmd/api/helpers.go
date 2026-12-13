@@ -15,11 +15,7 @@ import (
 type envelope map[string]interface{}
 
 type errorResponse struct {
-	Errors errorResponseErrors `json:"errors"`
-}
-
-type errorResponseErrors struct {
-	Body []string `json:"body"`
+	Errors map[string][]string `json:"errors"`
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst interface{}) error {
@@ -101,8 +97,7 @@ func writeJSON(w http.ResponseWriter, status int, data any) error {
 func (app *application) writeErrorResponse(ctx context.Context, w http.ResponseWriter, err error) {
 	app.logger.ErrorContext(ctx, err.Error())
 
-	var msg string
-	var status int
+	field, reason, status := "body", "Internal server error", http.StatusInternalServerError
 
 	var alreadyExistsError *services.AlreadyExistsError
 	var invalidArgumentError *services.InvalidArgumentError
@@ -114,38 +109,25 @@ func (app *application) writeErrorResponse(ctx context.Context, w http.ResponseW
 
 	switch {
 	case errors.As(err, &alreadyExistsError):
-		msg = err.Error()
-		status = http.StatusConflict
+		field, reason, status = alreadyExistsError.Field, "has already been taken", http.StatusConflict
 
 	case errors.As(err, &forbiddenError):
-		msg = "Forbidden"
-		status = http.StatusForbidden
+		field, reason, status = forbiddenError.resource, "forbidden", http.StatusForbidden
 
 	case errors.As(err, &invalidArgumentError):
-		msg = err.Error()
-		status = http.StatusUnprocessableEntity
+		field, reason, status = invalidArgumentError.Field, invalidArgumentError.Reason, http.StatusUnprocessableEntity
 
 	case errors.As(err, &malformedRequest):
-		msg = malformedRequest.Error()
-		status = http.StatusBadRequest
+		reason, status = malformedRequest.msg, http.StatusBadRequest
 
 	case errors.As(err, &notFoundError):
-		msg = notFoundError.Error()
-		status = http.StatusNotFound
+		field, reason, status = notFoundError.Resource, "not found", http.StatusNotFound
 
 	case errors.As(err, &unauthorizedError):
-		msg = "Unauthorized"
-		status = http.StatusUnauthorized
-
-	default:
-		msg = "Internal server error"
-		status = http.StatusInternalServerError
+		field, reason, status = unauthorizedError.field, unauthorizedError.reason, http.StatusUnauthorized
 	}
 
-	if err = writeJSON(w, status, errorResponse{
-		Errors: errorResponseErrors{
-			Body: []string{msg},
-		}}); err != nil {
+	if err = writeJSON(w, status, errorResponse{Errors: map[string][]string{field: {reason}}}); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 	}
 }
