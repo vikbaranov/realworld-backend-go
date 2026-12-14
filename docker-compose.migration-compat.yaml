@@ -1,0 +1,5 @@
+# Override for `make test-migration-compat`: the base branch stack gets the migrations of this checkout.
+services:
+  migrations:
+    build:
+      context: ${MIGRATIONS_CONTEXT:?}

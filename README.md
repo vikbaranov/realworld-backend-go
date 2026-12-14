@@ -17,7 +17,7 @@ For more information on how to this works with other frontends/backends, head ov
 - It uses [httprouter](https://github.com/julienschmidt/httprouter) to register routes and handlers. See [routes.go](cmd/api/routes.go).
 - It uses [Jet](https://github.com/go-jet/jet) to build type-safe SQL queries. This project doesn't use an ORM.
 - It uses [PostgreSQL](https://www.postgresql.org/) as database. Locally, the database runs as container [see docker-compose.yaml](docker-compose.yaml), and its data is stored in the `postgres-data` Docker volume.
-- It uses [migrate](https://github.com/golang-migrate/migrate) to run migrations. See the [migrations folder](migrations)
+- It uses [migrate](https://github.com/golang-migrate/migrate) to run migrations. See the [migrations folder](migrations) and the [migration rules](docs/migrations.md).
 - It handles errors in a [centralized way](cmd/api/helpers.go).
 - It uses [Make](https://www.gnu.org/software/make/) to run some utility scripts. See the [Makefile](Makefile).
 

@@ -97,3 +97,13 @@ test-api:
 	$(TEST_ENV) HURL_UID=$$(date +%s) $(TEST_COMPOSE) run --rm api-tests; status=$$?; \
 	[ $$status -eq 0 ] || $(TEST_COMPOSE) logs api; \
 	$(TEST_COMPOSE) down -v --remove-orphans; exit $$status
+
+export BASE_REF ?= origin/main
+
+## test-migration-compat: run the application and the API tests of BASE_REF on the schema of this checkout
+.PHONY: test-migration-compat
+test-migration-compat:
+	@base=$$(mktemp -d) && git worktree add --quiet --detach "$$base" "$$BASE_REF" || exit 1; \
+	COMPOSE_FILE="docker-compose.yaml:$(CURDIR)/docker-compose.migration-compat.yaml" MIGRATIONS_CONTEXT="$(CURDIR)" \
+		$(MAKE) -C "$$base" test-api; status=$$?; \
+	git worktree remove --force "$$base"; exit $$status
