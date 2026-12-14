@@ -1,5 +1,7 @@
 # ![RealWorld Example App](logo.png)
 
+For the documentation of this fork, see [docs/README.md](docs/README.md).
+
 > ### [Go](https://go.dev/) codebase containing real world examples (CRUD, auth, advanced patterns, etc) that adheres to the [RealWorld](https://github.com/gothinkster/realworld) spec and API.
 
 ### [Demo](https://demo.realworld.io/)&nbsp;&nbsp;&nbsp;&nbsp;[RealWorld](https://github.com/gothinkster/realworld)
