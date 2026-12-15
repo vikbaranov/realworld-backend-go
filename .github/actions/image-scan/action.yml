@@ -1,0 +1,24 @@
+name: image-scan
+description: Scans the local images with Trivy and keeps the vulnerability database in the cache.
+runs:
+  using: composite
+  steps:
+    - id: date
+      shell: bash
+      run: echo "date=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+    # One cache for each day. Trivy downloads a newer database when the cached database is old.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/trivy-cache
+        key: trivy-db-${{ steps.date.outputs.date }}
+        restore-keys: trivy-db-
+    - name: Scan
+      shell: bash
+      env:
+        TRIVY_CACHE: ${{ runner.temp }}/trivy-cache
+      run: make -s image/scan
+    # The container writes the cache as root.
+    - name: Make the cache readable
+      if: always()
+      shell: bash
+      run: if [[ -d $RUNNER_TEMP/trivy-cache ]]; then sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/trivy-cache"; fi
