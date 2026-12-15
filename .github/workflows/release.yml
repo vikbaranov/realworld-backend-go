@@ -32,8 +32,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build and scan
-        run: make image image/scan
+      # No build cache: a release image comes from a clean build.
+      - name: Build
+        run: make image
+
+      - uses: ./.github/actions/image-scan
 
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -55,6 +58,20 @@ jobs:
           }
           push backend realworld-backend:local
           push migrations realworld-migrations:local
+
+      - name: Write the job summary
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          BACKEND: ${{ steps.push.outputs.backend }}
+          MIGRATIONS: ${{ steps.push.outputs.migrations }}
+        run: |
+          {
+            echo '### Images'
+            echo '| Repository | Tag | Digest |'
+            echo '|---|---|---|'
+            echo "| \`$REGISTRY/backend\` | \`$GITHUB_SHA\` | \`$BACKEND\` |"
+            echo "| \`$REGISTRY/migrations\` | \`$GITHUB_SHA\` | \`$MIGRATIONS\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:

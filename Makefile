@@ -66,10 +66,15 @@ up/db/build:
 
 GOLANGCI_LINT_IMAGE := golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
 
+# Optional host directory for the Go module cache and the build and lint caches of the container.
+LINT_CACHE ?=
+
 ## lint: run golangci-lint
 .PHONY: lint
 lint:
-	docker run --rm -v "$(CURDIR):/app" -w /app $(GOLANGCI_LINT_IMAGE) golangci-lint run ./...
+	docker run --rm -v "$(CURDIR):/app" -w /app \
+		$(if $(LINT_CACHE),-v "$(LINT_CACHE)/mod:/go/pkg/mod" -v "$(LINT_CACHE)/cache:/root/.cache") \
+		$(GOLANGCI_LINT_IMAGE) golangci-lint run ./...
 
 TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
@@ -79,11 +84,16 @@ image:
 	docker build --platform linux/amd64 -f Dockerfile -t realworld-backend:local .
 	docker build --platform linux/amd64 -f Dockerfile.migrations -t realworld-migrations:local .
 
+# Optional host directory for the vulnerability database of Trivy.
+TRIVY_CACHE ?=
+
 ## image/scan: scan the local images for CRITICAL vulnerabilities
 .PHONY: image/scan
 image/scan:
-	for img in realworld-backend:local realworld-migrations:local; do \
-		docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $(TRIVY_IMAGE) image --platform linux/amd64 --severity CRITICAL --exit-code 1 $$img || exit 1; \
+	@for img in realworld-backend:local realworld-migrations:local; do \
+		docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+			$(if $(TRIVY_CACHE),-v "$(TRIVY_CACHE):/root/.cache/trivy") \
+			$(TRIVY_IMAGE) image --platform linux/amd64 --severity CRITICAL --exit-code 1 $$img || exit 1; \
 	done
 
 TEST_COMPOSE := docker compose -p realworld-api-tests --profile test

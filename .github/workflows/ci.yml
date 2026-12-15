@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  # A run on main saves the caches. Pull requests can read only the caches of main and of their own branch.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint-cache
+          key: lint-${{ hashFiles('go.sum', '.golangci.yml', 'Makefile') }}
+      - name: Lint
+        env:
+          LINT_CACHE: ${{ runner.temp }}/lint-cache
+        run: make lint
+      # The container writes the cache as root.
+      - name: Make the cache readable
+        if: always()
+        run: if [[ -d $RUNNER_TEMP/lint-cache ]]; then sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/lint-cache"; fi
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # setup-go caches the Go modules and the build cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+
+  api:
+    name: API tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Test
+        run: make test-api
+
+  image:
+    name: Image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: make image
+      - uses: ./.github/actions/image-scan
