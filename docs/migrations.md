@@ -50,6 +50,8 @@ git fetch origin
 make test-migration-compat
 ```
 
+The target stops if `BASE_REF` is not an ancestor of your checkout. Rebase on the base branch first.
+
 ## Limits of the check
 
 - The database is empty. The check does not find a migration that fails on existing data.

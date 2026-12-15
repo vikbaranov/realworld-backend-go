@@ -103,7 +103,14 @@ export BASE_REF ?= origin/main
 ## test-migration-compat: run the application and the API tests of BASE_REF on the schema of this checkout
 .PHONY: test-migration-compat
 test-migration-compat:
+	@git merge-base --is-ancestor "$$BASE_REF" HEAD || \
+		{ echo "$$BASE_REF is not an ancestor of HEAD. Rebase on the base branch, then run the check again."; exit 1; }
 	@base=$$(mktemp -d) && git worktree add --quiet --detach "$$base" "$$BASE_REF" || exit 1; \
-	COMPOSE_FILE="docker-compose.yaml:$(CURDIR)/docker-compose.migration-compat.yaml" MIGRATIONS_CONTEXT="$(CURDIR)" \
+	image=realworld-migration-compat:$$(basename "$$base" | tr '[:upper:]' '[:lower:]'); \
+	COMPOSE_FILE="docker-compose.yaml:$(CURDIR)/docker-compose.migration-compat.yaml" \
+		MIGRATIONS_CONTEXT="$(CURDIR)" MIGRATIONS_IMAGE="$$image" \
 		$(MAKE) -C "$$base" test-api; status=$$?; \
-	git worktree remove --force "$$base"; exit $$status
+	git worktree remove --force "$$base"; \
+	docker image rm "$$image" >/dev/null 2>&1 || \
+		{ echo "The base branch did not build the migrations of this checkout. The result is not valid."; exit 1; }; \
+	exit $$status

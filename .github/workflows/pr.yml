@@ -28,8 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
+      # The checkout is the merge commit of the pull request. Its first parent is the base branch.
       - run: make test-migration-compat
         env:
-          BASE_REF: origin/${{ github.base_ref }}
+          BASE_REF: HEAD^1

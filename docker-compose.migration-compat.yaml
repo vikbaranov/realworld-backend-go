@@ -1,5 +1,7 @@
 # Override for `make test-migration-compat`: the base branch stack gets the migrations of this checkout.
 services:
   migrations:
+    # The target removes this image at the end. A missing image shows that the stack did not use this file.
+    image: ${MIGRATIONS_IMAGE:?}
     build:
       context: ${MIGRATIONS_CONTEXT:?}
