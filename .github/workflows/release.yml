@@ -14,15 +14,19 @@ concurrency:
 env:
   AWS_REGION: us-east-1
   GITOPS_REPO: demo-gitops
-  RELEASE_FILE: envs/dev/apps/backend/release.yaml
+  ROLLOUT_TIMEOUT_SECONDS: 1200
   YQ_IMAGE: mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
+    outputs:
+      backend: ${{ steps.push.outputs.backend }}
+      migrations: ${{ steps.push.outputs.migrations }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +68,18 @@ jobs:
           MIGRATIONS: ${{ steps.ecr.outputs.registry }}/migrations@${{ steps.push.outputs.migrations }}
         run: cosign sign --yes --tlog-upload=false --key "$KEY" "$BACKEND" "$MIGRATIONS"
 
+  deploy-dev:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: dev
+    env:
+      RELEASE_FILE: envs/dev/apps/backend/release.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -78,18 +94,43 @@ jobs:
           repository: ${{ github.repository_owner }}/${{ env.GITOPS_REPO }}
           token: ${{ steps.app-token.outputs.token }}
           path: gitops
+          # A shallow clone reports its one commit as the last change of each file.
+          fetch-depth: 0
 
       - name: Commit digests to GitOps
+        id: commit
         working-directory: gitops
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
-          IMAGE_DIGEST: ${{ steps.push.outputs.backend }}
-          MIGRATIONS_DIGEST: ${{ steps.push.outputs.migrations }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.backend }}
+          MIGRATIONS_DIGEST: ${{ needs.build.outputs.migrations }}
         run: |
+          for digest in "$IMAGE_DIGEST" "$MIGRATIONS_DIGEST"; do
+            if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Bad digest: '$digest'"
+              exit 1
+            fi
+          done
           docker run --rm --quiet -u "$(id -u)" -v "$PWD:/workdir" -e IMAGE_DIGEST -e MIGRATIONS_DIGEST "$YQ_IMAGE" -i \
             '.image.digest = strenv(IMAGE_DIGEST) | .migrations.digest = strenv(MIGRATIONS_DIGEST)' "$RELEASE_FILE"
+          if git diff --quiet; then
+            sha=$(git log -1 --format=%H -- "$RELEASE_FILE")
+            echo "::notice::$RELEASE_FILE already has these digests. The job checks the rollout of commit $sha."
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git config user.name "$BOT"
           git config user.email "$(gh api "/users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
           git commit -am "Release backend ${GITHUB_SHA::7}" -m "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
           git push
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Argo CD writes the deploy/<application> commit statuses on the GitOps commit that it synced.
+      - name: Wait for rollout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository_owner }}/${{ env.GITOPS_REPO }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          TIMEOUT_SECONDS: ${{ env.ROLLOUT_TIMEOUT_SECONDS }}
+        run: scripts/wait-deploy-status.sh
