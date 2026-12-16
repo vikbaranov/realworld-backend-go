@@ -107,3 +107,8 @@ test-api:
 	$(TEST_ENV) HURL_UID=$$(date +%s) $(TEST_COMPOSE) run --rm api-tests; status=$$?; \
 	[ $$status -eq 0 ] || $(TEST_COMPOSE) logs api; \
 	$(TEST_COMPOSE) down -v --remove-orphans; exit $$status
+
+## test-perf: compare the API latency of this checkout and BASE_REF (default origin/main) under k6 load
+.PHONY: test-perf
+test-perf:
+	@scripts/perf.sh

@@ -1,0 +1,83 @@
+# Stack for `make test-perf`: two versions of the API, `base` and `head`, with the same CPU and memory limits.
+# They share one PostgreSQL server, so that both get the same server settings. Each has its own database.
+# The credentials and the JWT key are for this stack only. They are not secrets.
+name: realworld-perf
+
+x-postgres-env: &postgres-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  POSTGRES_SSLMODE: disable
+
+x-api: &api
+  cpus: 1
+  mem_limit: 256m
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-api-env: &api-env
+  <<: *postgres-env
+  JWT_ISS: http://localhost
+  JWT_KEY: local-perf-only-jwt-key
+  JWT_VALID_FOR_SECONDS: "3600"
+  DB_MAX_OPEN_CONNS: "10"
+  DB_MAX_IDLE_CONNS: "10"
+  DB_CONN_MAX_LIFETIME: 30m
+  PORT: "8080"
+
+services:
+  postgres:
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+    # Autovacuum and disk writes cause random delays. Durability is not important here.
+    command: postgres -c autovacuum=off -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    cpus: 1
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrations-base:
+    image: realworld-perf-migrations:base
+    environment: { <<: *postgres-env, POSTGRES_DB: base }
+
+  migrations-head:
+    image: realworld-perf-migrations:head
+    environment: { <<: *postgres-env, POSTGRES_DB: head }
+
+  api-base:
+    <<: *api
+    image: realworld-perf-api:base
+    environment: { <<: *api-env, POSTGRES_DB: base }
+
+  api-head:
+    <<: *api
+    image: realworld-perf-api:head
+    environment: { <<: *api-env, POSTGRES_DB: head }
+
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: [test]
+    user: "${PERF_UID:-0}:${PERF_GID:-0}"
+    cpus: 1
+    environment:
+      TARGET: ${TARGET:-head}
+      ROUND: ${ROUND:-1}
+      DURATION: ${DURATION:-30}
+      K6_NO_USAGE_REPORT: "true"
+      K6_WEB_DASHBOARD: "true"
+      # No web server: k6 only exports the HTML report.
+      K6_WEB_DASHBOARD_PORT: "-1"
+      K6_WEB_DASHBOARD_PERIOD: 2s
+      K6_WEB_DASHBOARD_EXPORT: /results/${TARGET:-head}-${ROUND:-1}.html
+    volumes:
+      - ./load.js:/perf/load.js:ro
+      - ${PERF_RESULTS:-../tmp/perf}:/results
+    command: run --quiet /perf/load.js

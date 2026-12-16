@@ -617,6 +617,13 @@ func (app *application) makeArticleResponse(ctx context.Context, user *model.Use
 		favorited = *isFavorite
 	}
 
+	// TODO: revert. Extra queries that make the API slower on purpose, to check the Performance job.
+	for range 3 {
+		if _, err := app.articlesService.GetFavoritesCount(ctx, article.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	favoritesCount, err := app.articlesService.GetFavoritesCount(ctx, article.ID)
 	if err != nil {
 		return nil, err
