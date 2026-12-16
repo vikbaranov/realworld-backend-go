@@ -5,3 +5,6 @@ postgres-data
 .vscode
 .idea
 realworld
+
+tmp
+perf

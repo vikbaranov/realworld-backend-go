@@ -27,3 +27,5 @@ For more information on how to this works with other frontends/backends, head ov
 1. Run `make run`.
 
 API tests: `make test-api` (needs Docker; runs the RealWorld Hurl suite from the `realworld` submodule against a fresh compose stack).
+
+Performance tests: `make test-perf` (needs Docker and `jq`; compares the latency of your checkout with `origin/main` under k6 load). To run them in a pull request, add the label `perf`. See [Performance tests](docs/performance-tests.md).
