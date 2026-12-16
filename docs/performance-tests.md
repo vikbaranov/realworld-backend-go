@@ -37,9 +37,11 @@ Add the label if you change SQL queries, migrations, or request handlers.
 
 | Result | Meaning | What to do |
 |---|---|---|
-| `ok` for all routes | No slowdown above the limits | Nothing |
+| `✅ ok` for all routes | No slowdown above the limits | Nothing |
 | `⚠️ slower` | The median or p95 of the route grew more than the limits. The test still passes | Run the test again. If the same route is slower again, look for the cause in your change |
 | The test fails with a broken limit | `head` has too many errors, a p95 that is too high, or requests that k6 could not start on time | Find the limit in the k6 output, and fix the cause |
+
+The table shows the latency of `base` and the change in `head`. The change is the median of the changes in all rounds. The latency of `head` itself is in `comparison.json`.
 
 A slower route is only a warning because timings on a shared machine are noisy.
 
@@ -47,7 +49,7 @@ The files are in `tmp/perf`:
 
 | File | Content |
 |---|---|
-| `summary.md` | The comparison table |
+| `summary.md` | The report with the comparison table |
 | `comparison.json` | The same data for scripts |
 | `<version>-<round>.html` | The k6 report of one run, with charts |
 | `<version>-<round>.json` | The request count, median, and p95 of each route in one run |

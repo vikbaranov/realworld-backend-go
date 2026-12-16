@@ -24,6 +24,7 @@ jobs:
       - name: Compare with the base branch
         env:
           BASE_REF: HEAD^1
+          BASE_NAME: ${{ github.base_ref }}
         run: make test-perf
       - name: Write the job summary
         if: ${{ !cancelled() }}

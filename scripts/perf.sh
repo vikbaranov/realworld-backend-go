@@ -15,8 +15,9 @@ MIN_MS=${MIN_MS:-0.5}
 
 # Settings of the run.
 BASE_REF=${BASE_REF:-origin/main}
-ROUNDS=${ROUNDS:-4}      # Keep it even: then each version runs first equally often.
-DURATION=${DURATION:-30} # Seconds of measured load for each version in each round.
+BASE_NAME=${BASE_NAME:-$BASE_REF} # For the report.
+ROUNDS=${ROUNDS:-4}               # Keep it even: then each version runs first equally often.
+DURATION=${DURATION:-30}          # Seconds of measured load for each version in each round.
 PERF_RESULTS=${PERF_RESULTS:-$PWD/tmp/perf}
 
 # For perf/docker-compose.yaml. With the IDs, k6 writes the results as the current user, not as root.
@@ -31,13 +32,14 @@ comparison=$PERF_RESULTS/comparison.json
 summary=$PERF_RESULTS/summary.md
 base_dir=$(mktemp -d)
 head_failed=false
+run=0
 
 step() {
   echo "==> $1"
 }
 
 compose() {
-  docker compose -f perf/docker-compose.yaml "$@"
+  docker compose --progress quiet -f perf/docker-compose.yaml "$@"
 }
 
 psql() {
@@ -68,7 +70,8 @@ create_database() {
 # Usage: run_load <base|head> <round>
 run_load() {
   local target=$1 round=$2 exit_code=0
-  step "Round $round/$ROUNDS: $target"
+  run=$((run + 1))
+  step "Run $run/$((ROUNDS * 2)): $target, round $round"
   TARGET=$target ROUND=$round compose run --rm k6 || exit_code=$?
 
   case $exit_code in
@@ -91,7 +94,7 @@ compare() {
     --from-file perf/compare.jq \
     "$PERF_RESULTS"/{base,head}-*.json >"$comparison"
 
-  jq --raw-output --arg base "$BASE_REF" --from-file perf/summary.jq "$comparison" | tee "$summary"
+  jq --raw-output --arg base "$BASE_NAME" --from-file perf/summary.jq "$comparison" | tee "$summary"
 }
 
 slower_routes() {
@@ -102,7 +105,7 @@ trap cleanup EXIT
 rm -rf "$PERF_RESULTS"
 mkdir -p "$PERF_RESULTS"
 
-step "Build base ($BASE_REF) and head"
+step "Build base ($BASE_NAME) and head"
 git archive "$BASE_REF" | tar -x -C "$base_dir"
 build base "$base_dir"
 build head "$PWD"
@@ -129,10 +132,11 @@ compare
 
 slower=$(slower_routes)
 if [[ -n $slower ]]; then
-  echo "::warning title=Performance::Slower than $BASE_REF: $slower"
+  echo "::warning title=Performance::Slower than $BASE_NAME: $slower"
 fi
 
 if [[ $head_failed == true ]]; then
+  printf "\n❌ The test failed: this version breaks a limit of perf/load.js. See the log.\n" >>"$summary"
   echo "::error title=Performance::head breaks a limit of perf/load.js"
   exit 1
 fi

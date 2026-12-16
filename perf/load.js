@@ -98,7 +98,7 @@ export function measure(token) {
   check(response, { 'status is 2xx': r => r.status >= 200 && r.status < 300 });
 }
 
-// Writes the results of this run for perf/compare.jq.
+// Writes the results of this run for perf/compare.jq and prints them to the log.
 export function handleSummary({ metrics }) {
   const result = {
     target: TARGET,
@@ -109,7 +109,10 @@ export function handleSummary({ metrics }) {
       return [name, { count, med, p95 }];
     }),
   };
-  return { [`/results/${TARGET}-${ROUND}.json`]: JSON.stringify(result, null, 2) };
+  return {
+    [`/results/${TARGET}-${ROUND}.json`]: JSON.stringify(result, null, 2),
+    stdout: formatRoutes(result.routes),
+  };
 }
 
 // --- Requests ---
@@ -183,6 +186,19 @@ function post(path, body, token) {
 // Builds an object with one entry for each route. `toEntry` returns [key, value].
 function mapRoutes(toEntry) {
   return Object.fromEntries(Object.entries(ROUTES).map(([name, settings]) => toEntry(name, settings)));
+}
+
+// One line for each route, such as "  get_tags          900 requests   median   1.05 ms   p95   3.26 ms".
+function formatRoutes(routes) {
+  const lines = Object.entries(routes).map(([name, { count, med, p95 }]) => {
+    const requests = String(count).padStart(5);
+    return `  ${name.padEnd(15)} ${requests} requests   median ${formatMs(med)}   p95 ${formatMs(p95)}\n`;
+  });
+  return lines.join('');
+}
+
+function formatMs(value) {
+  return `${value.toFixed(2).padStart(7)} ms`;
 }
 
 function durationMetric(routeName) {
